@@ -6,8 +6,12 @@ create table if not exists public.guestbook (
   fruit      text not null,
   created    bigint not null,          -- 기기에서 작성한 시각(ms)
   img        text not null,            -- 과일 이미지(data URL)
-  inserted_at timestamptz not null default now()
+  inserted_at timestamptz not null default now(),
+  ink        text,                     -- 과일 표면 그림 레이어(360° 회전용)
+  face       jsonb                     -- 그림이 있는 방향 {u, v}
 );
+-- 이미 테이블이 있으면:
+alter table public.guestbook add column if not exists ink text, add column if not exists face jsonb;
 
 alter table public.guestbook enable row level security;
 

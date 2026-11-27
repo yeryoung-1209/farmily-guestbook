@@ -72,6 +72,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 #viewer .inner{text-align:center}
 #vImg{width:720px;height:720px;object-fit:contain;display:block;transition:transform .45s cubic-bezier(.2,1.4,.4,1)}
 #viewer:not(.show) #vImg{transform:scale(.85)}
+#vStage{width:720px;height:932px;margin:0 auto;position:relative}
+#vStage canvas{position:absolute;left:0;top:0;width:720px !important;height:932px !important;touch-action:none}
 #vMeta{margin-top:8px;font-size:30px;color:var(--sub)}
 #vClose{margin-top:14px;font-size:24px;color:#9a9a9a}
 .card{background:#fff;border-radius:40px;padding:52px;width:860px;box-shadow:0 30px 80px rgba(0,0,0,.15);display:flex;flex-direction:column;gap:22px}
@@ -116,7 +118,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 </div>
 <div id="ghost"><img alt=""></div>
 
-<div class="modal" id="viewer"><div class="inner"><img id="vImg" alt=""><div id="vMeta"></div><div id="vClose">화면을 누르면 닫혀요</div></div></div>
+<div class="modal" id="viewer"><div class="inner"><img id="vImg" alt=""><div id="vStage" style="display:none"></div><div id="vMeta"></div><div id="vClose">화면을 누르면 닫혀요</div></div></div>
 
 <div class="modal" id="textModal"><div class="inner"><div class="card">
   <h3>과일에 새길 글자</h3>
@@ -185,7 +187,7 @@ const CLOUD = {
   key: 'sb_publishable_VlOME8-F-WXEDllCL3dlqA_xgL1xcqe',   // publishable key (브라우저 공개용 · 추가/읽기만 가능)
   table: 'guestbook'
 };
-const NOTIFY = { topic: 'farmily-gb-tc0klsmy91', at: [50] };   // 알림 받을 방명록 개수. 예) [50, 100, 150]
+const NOTIFY = { topic: 'farmily-gb-tc0klsmy91', at: [50, 100, 150] };   // 알림 받을 방명록 개수. 예) [50, 100, 150]
 
 const $ = s => document.querySelector(s);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -257,7 +259,7 @@ const Cloud = {
     try {
       const r = await fetch(this.ep('?on_conflict=id'), { method: 'POST',
         headers: this.h({ 'Content-Type': 'application/json', Prefer: 'resolution=ignore-duplicates,return=minimal' }),
-        body: JSON.stringify({ id: n.id, fruit: n.fruit, created: n.created, img: n.img }) });
+        body: JSON.stringify(Object.assign({ id: n.id, fruit: n.fruit, created: n.created, img: n.img }, n.ink ? { ink: n.ink, face: n.face || null } : {})) });
       if (!r.ok) { this.lastErr = 'HTTP ' + r.status; return false; }
       this.lastOk = Date.now(); this.lastErr = ''; return true;
     } catch (e) { this.lastErr = '오프라인'; return false; }
@@ -277,7 +279,7 @@ const Cloud = {
       let added = 0;
       for (let i = 0; i < miss.length; i += 15) {
         const q = miss.slice(i, i + 15).map(id => '"' + id + '"').join(',');
-        const rr = await fetch(this.ep('?select=id,fruit,created,img&id=in.(' + encodeURIComponent(q) + ')'), { headers: this.h() });
+        const rr = await fetch(this.ep('?select=id,fruit,created,img,ink,face&id=in.(' + encodeURIComponent(q) + ')'), { headers: this.h() });
         if (!rr.ok) break;
         for (const n of await rr.json()) { if (!/^data:image\//.test(n.img || '')) continue; n.synced = true; notes.push(n); await DB.put(n); added++; }
       }
@@ -517,7 +519,7 @@ function setFruit(kind, spin = true) {
 /* ---- draw-screen interaction ---- */
 let mode = 'pen', color = COLORS[0], sizeIdx = 1, drawOpen = false, glActive = null, idleTimer = 0;
 glCanvas.addEventListener('pointerdown', e => {
-  if (glActive) return; bumpIdle();
+  if (!drawOpen || glActive) return; bumpIdle();
   try { glCanvas.setPointerCapture(e.pointerId); } catch (_) {}
   const h = hitAt(e.clientX, e.clientY);
   if (h) {
@@ -725,6 +727,64 @@ function showcaseSnap(size = 440) {
 }
 
 /* =====================================================================
+   360° — spinning floating fruits + rotatable 3D viewer
+   ===================================================================== */
+const SPIN_F = 12;          // 한 바퀴를 몇 장으로 나눌지 (많을수록 부드럽지만 메모리↑)
+const SPIN_MAX = 90;        // 동시에 빙글빙글 도는 과일 최대 개수
+function inkURL() { let u = ink.toDataURL('image/webp', .92); if (u.indexOf('image/webp') < 0) u = ink.toDataURL('image/png'); return u; }
+function showKind(kind) { cur = kind; for (const k in FRUITS) FRUITS[k].group.visible = k === kind; fruitGroup.position.y = -.8 - FRUITS[kind].minY; }
+function orientFace(face, ang) {
+  const u = face ? face.u : 0, v = face ? face.v : .5;
+  fruitGroup.quaternion.setFromAxisAngle(axY, -u * Math.PI * 2 + ang);
+  qTmp.setFromAxisAngle(axX, clamp((v - .5) * .6, -.35, .35)); fruitGroup.quaternion.premultiply(qTmp); fruitGroup.updateMatrixWorld(true);
+}
+function loadInk(img) { ictx.clearRect(0, 0, TEX_W, TEX_H); if (img) ictx.drawImage(img, 0, 0, TEX_W, TEX_H); composeTex(); }
+function makeSpinFrames(note, inkImg, px) {   // render the fruit from SPIN_F angles (uses the shared renderer; only when not drawing)
+  showKind(note.fruit); loadInk(inkImg);
+  const raws = []; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+  for (let k = 0; k < SPIN_F; k++) {
+    orientFace(note.face, k * Math.PI * 2 / SPIN_F); const r = renderRaw(), c = cropInfo(r, px); raws.push(r);
+    x0 = Math.min(x0, c.x0); y0 = Math.min(y0, c.y0); x1 = Math.max(x1, c.x0 + c.bw); y1 = Math.max(y1, c.y0 + c.bh);
+  }
+  const bw = x1 - x0, bh = y1 - y0, inner = px * .84, sc = Math.min(inner / 430, inner / Math.max(bw, bh));
+  const c = { x0, y0, bw, bh, s: sc, dx: (px - bw * sc) / 2, dy: (px - bh * sc) / 2 - px * .02, size: px };
+  const frames = raws.map(r => finishSnap(r, c));
+  restoreView(); return frames;
+}
+let spinBusy = false, spinNext = 0;
+function pumpSpins(now) {   // build frames for one fruit at a time, newest first
+  if (spinBusy || drawOpen || viewer3D || now < spinNext) return;
+  const live = items.filter(i => !i.leaving && !i.show);
+  if (live.filter(i => i.spin).length >= SPIN_MAX) return;
+  const it = live.filter(i => !i.spin && !i.noSpin && i.note.ink).sort((a, b) => b.note.created - a.note.created)[0]; if (!it) return;
+  spinBusy = true;
+  loadImg(it.note.ink).then(img => {
+    if (!img || drawOpen || viewer3D) { if (!img) it.noSpin = true; return; }
+    const px = Math.round(clamp(sizeFor(live.length) * 1.12 * DPR, 160, 440));
+    it.spin = makeSpinFrames(it.note, img, px); it.spT = rand(9, 14); it.ph3 = Math.random();
+  }).catch(() => { it.noSpin = true; }).finally(() => { spinBusy = false; spinNext = performance.now() + 60; });
+}
+
+/* 3D viewer: tap a floating fruit → drag to turn it all the way around */
+let viewer3D = null;
+const glHome = { parent: glCanvas.parentNode, next: glCanvas.nextSibling };
+function enterViewer3D(n, img) {
+  if (drawOpen || !$('#viewer').classList.contains('show') || viewerNote !== n) return;
+  showKind(n.fruit); loadInk(img); orientFace(n.face, 0);
+  $('#vStage').appendChild(glCanvas); $('#vImg').style.display = 'none'; $('#vStage').style.display = '';
+  viewer3D = { note: n, drag: null, vel: .35 }; restoreView();
+}
+function exitViewer3D() {
+  if (!viewer3D) return; viewer3D = null;
+  glHome.parent.insertBefore(glCanvas, glHome.next); $('#vStage').style.display = 'none'; $('#vImg').style.display = '';
+}
+function stepViewer3D(dt) {
+  const V = viewer3D; if (!V) return;
+  if (!V.drag) { V.vel += (.35 - V.vel) * Math.min(1, dt * .8); rotateBy(V.vel * dt, 0); }
+  renderer.render(scene3, camera);
+}
+
+/* =====================================================================
    FLOATING SCENE (main screen)
    ===================================================================== */
 const scene = $('#scene'), sctx = scene.getContext('2d');
@@ -835,7 +895,11 @@ function update(dt) {
 function render(t) {
   sctx.clearRect(0, 0, W, H); items.sort((a, b) => a.z - b.z);
   for (const it of items) { const bob = Math.sin(t * .9 + it.ph) * it.sz * .03, rot = it.r0 + Math.sin(t * .55 + it.ph2) * .1 + clamp(it.vx / M * 1.2, -.35, .35), s = it.sz;
-    sctx.save(); sctx.globalAlpha = it.a; sctx.translate(it.x, it.y + bob); sctx.rotate(rot); sctx.drawImage(it.img, -s / 2, -s / 2, s, s); sctx.restore(); }
+    sctx.save(); sctx.globalAlpha = it.a; sctx.translate(it.x, it.y + bob); sctx.rotate(rot);
+    if (it.spin && !it.show) { const F = it.spin.length, ph = ((t / it.spT + it.ph3) % 1) * F, i0 = Math.floor(ph) % F, a = ph - Math.floor(ph);
+      sctx.drawImage(it.spin[i0], -s / 2, -s / 2, s, s); if (a > .02) { sctx.globalAlpha = it.a * a; sctx.drawImage(it.spin[(i0 + 1) % F], -s / 2, -s / 2, s, s); } }
+    else sctx.drawImage(it.img, -s / 2, -s / 2, s, s);
+    sctx.restore(); }
   for (const p of particles) { sctx.globalAlpha = Math.max(0, p.life); sctx.fillStyle = p.c; sctx.beginPath(); sctx.arc(p.x, p.y, p.r, 0, 7); sctx.fill(); }
   sctx.globalAlpha = 1;
 }
@@ -866,15 +930,35 @@ function endHold(e) {
 scene.addEventListener('pointerup', endHold); scene.addEventListener('pointercancel', endHold);
 
 let viewerTimer = 0;
-function openViewer(n) { $('#vImg').src = n.img; $('#vMeta').textContent = `${FRUIT_NAMES[n.fruit] || ''} · ${fmtTime(n.created)}`;
-  $('#viewer').classList.add('show'); clearTimeout(viewerTimer); viewerTimer = setTimeout(closeViewer, 7000); }
-function closeViewer() { $('#viewer').classList.remove('show'); }
-$('#viewer').addEventListener('pointerdown', closeViewer);
+let viewerNote = null;
+function bumpViewer() { clearTimeout(viewerTimer); viewerTimer = setTimeout(closeViewer, viewer3D ? 20000 : 7000); }
+function openViewer(n) {
+  exitViewer3D(); viewerNote = n; $('#vImg').src = n.img; $('#vMeta').textContent = `${FRUIT_NAMES[n.fruit] || ''} · ${fmtTime(n.created)}`;
+  $('#vClose').textContent = n.ink ? '손가락으로 밀어서 돌려보세요 · 바깥을 누르면 닫혀요' : '화면을 누르면 닫혀요';
+  $('#viewer').classList.add('show'); bumpViewer();
+  if (n.ink) loadImg(n.ink).then(img => { if (img) { enterViewer3D(n, img); bumpViewer(); } });
+}
+function closeViewer() { $('#viewer').classList.remove('show'); viewerNote = null; clearTimeout(viewerTimer); setTimeout(() => { if (!viewerNote) exitViewer3D(); }, 320); }
+$('#viewer').addEventListener('pointerdown', e => {
+  const V = viewer3D;
+  if (V && e.target === glCanvas) { V.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 }; V.vel = 0;
+    try { glCanvas.setPointerCapture(e.pointerId); } catch (_) {} bumpViewer(); return; }
+  closeViewer();
+});
+$('#viewer').addEventListener('pointermove', e => {
+  const V = viewer3D; if (!V || !V.drag || V.drag.id !== e.pointerId) return;
+  const k = 3.2 / (720 * U), dx = e.clientX - V.drag.x, dy = e.clientY - V.drag.y, now = performance.now(), dt = Math.max(8, now - V.drag.t) / 1000;
+  rotateBy(dx * k, dy * k * .5); V.vel = V.vel * .4 + dx * k / dt * .6; V.drag.moved += Math.hypot(dx, dy);
+  V.drag.x = e.clientX; V.drag.y = e.clientY; V.drag.t = now;
+});
+function endViewerDrag(e) { const V = viewer3D; if (!V || !V.drag || V.drag.id !== e.pointerId) return;
+  if (performance.now() - V.drag.t > 90) V.vel = 0; V.vel = clamp(V.vel, -8, 8); V.drag = null; bumpViewer(); }
+$('#viewer').addEventListener('pointerup', endViewerDrag); $('#viewer').addEventListener('pointercancel', endViewerDrag);
 
 /* ================= open / close draw ================= */
 function bumpIdle() { clearTimeout(idleTimer); if (drawOpen) idleTimer = setTimeout(() => drawOpen && closeDraw(false), DRAW_IDLE_MS); }
 function openDraw() {
-  if (drawOpen) return; closeViewer(); drawOpen = true; ops = []; mode = 'pen'; glActive = null;
+  if (drawOpen) return; closeViewer(); viewerNote = null; exitViewer3D(); drawOpen = true; ops = []; mode = 'pen'; glActive = null;
   fruitGroup.quaternion.set(0, 0, 0, 1); rotateBy(-.5, 0);
   setFruit(pickOne(['pear', 'peach', 'lemon']), false); syncUI();
   $('#draw').classList.add('open'); bumpIdle();
@@ -885,7 +969,7 @@ $('#submit').addEventListener('click', () => {
   if (!hasInk()) return;
   composeTex(); const full = snapshot(440);
   let url = full.toDataURL('image/webp', .9); if (url.indexOf('image/webp') < 0) url = full.toDataURL('image/png');
-  const note = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), fruit: cur, created: Date.now(), img: url };
+  const note = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), fruit: cur, created: Date.now(), img: url, ink: inkURL(), face: inkFacing() };
   notes.push(note); DB.put(note).then(() => Cloud.flush()); checkMilestones();
   makeItem(note, full);   // 바로 화면에 등장 (연출 없음)
   closeDraw(); enforceCap(); toast('고마워요! 과일이 떠올랐어요');
@@ -908,7 +992,7 @@ async function makeDemo(i) {
   if (Math.random() < .6) { const t = await textSticker(pickOne(['고마워요', '졸업 축하!', '파밀리 최고', '맛있겠다', '또 올게요', '응원해요']), pickOne(COLORS));
     addStamp(t, { u: h.u, v: h.v - .14 }, Math.min(1.1, .18 * t.width / t.height)); }
   composeTex(); const s = snapshot(440); let url = s.toDataURL('image/webp', .88); if (url.indexOf('image/webp') < 0) url = s.toDataURL('image/png');
-  return { id: 'demo-' + Date.now().toString(36) + i + Math.random().toString(36).slice(2, 5), fruit: cur, created: Date.now() - (10 - i) * 1000, img: url, demo: true };
+  return { id: 'demo-' + Date.now().toString(36) + i + Math.random().toString(36).slice(2, 5), fruit: cur, created: Date.now() - (10 - i) * 1000, img: url, ink: inkURL(), face: inkFacing(), demo: true };
 }
 $('#admin').addEventListener('click', async e => {
   const a = e.target.dataset && e.target.dataset.a;
@@ -943,7 +1027,7 @@ $('#importFile').addEventListener('change', async e => {
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000); last = now, t = now / 1000;
-  if (!drawOpen) { update(dt); render(t); }
+  if (!drawOpen) { update(dt); render(t); if (viewer3D) stepViewer3D(dt); else pumpSpins(now); }
   else {
     if (spinLeft > 0) { const s = Math.min(spinLeft, dt * 9 * Math.max(.18, spinLeft / (Math.PI * 2))); rotateBy(s, 0); spinLeft -= s; }
     else if (!glActive && (Math.abs(angVel.x) + Math.abs(angVel.y)) > .01) { rotateBy(angVel.y * dt, angVel.x * dt); const k = Math.exp(-dt * 3.2); angVel.x *= k; angVel.y *= k; }
