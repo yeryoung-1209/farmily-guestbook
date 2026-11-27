@@ -162,7 +162,7 @@ const LITE = (() => { const q = new URLSearchParams(location.search).get('lite')
   if (q === '1') return true; if (q === '0') return false; return /Web0S|webOS|SmartTV|NetCast/i.test(navigator.userAgent); })();
 const MAX_VISIBLE = 90;
 /* 자동 업데이트: 새 버전이 올라오면 (그리는 중이 아닐 때) 알아서 새로고침해요 */
-const BUILD = '20261127-3d2';
+const BUILD = '20261127-3d3';
 /* 배경색: 기본 #EFEDEA. 주소 뒤에 ?bg=FFFFFF 처럼 붙이면 바뀌어요 */
 (() => { const q = (new URLSearchParams(location.search).get('bg') || '').replace('#', '');
   if (!/^[0-9a-f]{6}$/i.test(q)) return; const n = parseInt(q, 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255, st = document.documentElement.style;
@@ -836,7 +836,7 @@ function render3D(t, dt) {
   const order = items.slice().sort((a, b) => a.z - b.z); let any = false;
   order.forEach((it, i) => {
     if (!it.g) return; any = true;
-    const bob = Math.sin(t * .9 + it.ph) * it.sz * .03, roll = it.r0 * .5 + Math.sin(t * .55 + it.ph2) * .06 + clamp(it.vx / M * 1.2, -.35, .35);
+    const bob = Math.sin(t * .9 + it.ph) * it.sz * .03, roll = it.r0 * .5 + Math.sin(t * .55 + it.ph2) * .06 + clamp(it.vx / M * 1.2, -.35, .35); it.roll3 = roll;
     it.extra += clamp(it.vx / M, -2, 2) * 1.6 * dt;   // a flick also spins it
     const ang = spinAngle(it.m3, t) + it.extra;
     const f = it.note.face, u = f ? f.u : 0, v = f ? f.v : .5;
@@ -957,16 +957,11 @@ function update(dt) {
   for (let i = particles.length - 1; i >= 0; i--) { const p = particles[i]; p.life -= dt * 1.3; p.vx *= .96; p.vy = p.vy * .96 + M * .4 * dt;
     p.x += p.vx * dt; p.y += p.vy * dt; if (p.life <= 0) particles.splice(i, 1); }
 }
-const SHADOW = (() => { const c = mk(128, 128), x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64);   // soft drop shadow behind the fruit
-  g.addColorStop(0, 'rgba(80,50,20,.42)'); g.addColorStop(.62, 'rgba(80,50,20,.3)'); g.addColorStop(.86, 'rgba(80,50,20,.08)'); g.addColorStop(1, 'rgba(80,50,20,0)');
-  x.fillStyle = g; x.fillRect(0, 0, 128, 128); return c; })();
 function render(t) {
   sctx.clearRect(0, 0, W, H); items.sort((a, b) => a.z - b.z);
   for (const it of items) { const bob = Math.sin(t * .9 + it.ph) * it.sz * .03, rot = it.r0 + Math.sin(t * .55 + it.ph2) * .1 + clamp(it.vx / M * 1.2, -.35, .35), s = it.sz;
     sctx.save(); sctx.globalAlpha = it.a; sctx.translate(it.x, it.y + bob); sctx.rotate(rot);
-    if (it.g) { const L = F3.lod[it.note.fruit].userData, k = s * .8 / F3.refH, rw = L.hw * k * 1.12, rh = L.hh * k * 1.06;
-      sctx.globalAlpha = it.a * .5; sctx.drawImage(SHADOW, -rw + s * .015, -rh + s * .045, rw * 2, rh * 2); }
-    else sctx.drawImage(it.img, -s / 2, -s / 2, s, s);
+    if (!it.g) sctx.drawImage(it.img, -s / 2, -s / 2, s, s);   // 3D 과일은 그림자 없이 WebGL 레이어에서 그려요
     sctx.restore(); }
   for (const p of particles) { sctx.globalAlpha = Math.max(0, p.life); sctx.fillStyle = p.c; sctx.beginPath(); sctx.arc(p.x, p.y, p.r, 0, 7); sctx.fill(); }
   sctx.globalAlpha = 1;
