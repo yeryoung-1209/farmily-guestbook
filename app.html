@@ -85,8 +85,9 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 #textInput::placeholder{font-weight:400;color:#B9B6B1}
 #textModal{background:transparent;pointer-events:none;align-items:flex-start}
 #textModal.show{pointer-events:none}
+#textModal.show .card{pointer-events:auto}
 #textModal .inner{transform-origin:50% 0;pointer-events:none;margin-top:calc(40px * var(--u,1))}
-#textModal .card{pointer-events:auto;width:960px;padding:36px 40px;gap:18px;border-radius:36px;box-shadow:0 16px 50px rgba(0,0,0,.12)}
+#textModal .card{pointer-events:none;width:960px;padding:36px 40px;gap:18px;border-radius:36px;box-shadow:0 16px 50px rgba(0,0,0,.12)}
 #textModal .card h3{font-size:34px}
 #textModal .card p{font-size:26px}
 .seg{display:flex;gap:12px}
@@ -174,7 +175,7 @@ const LITE = (() => { const q = new URLSearchParams(location.search).get('lite')
   if (q === '1') return true; if (q === '0') return false; return /Web0S|webOS|SmartTV|NetCast/i.test(navigator.userAgent); })();
 const MAX_VISIBLE = 90;
 /* 자동 업데이트: 새 버전이 올라오면 (그리는 중이 아닐 때) 알아서 새로고침해요 */
-const BUILD = '20261127-notext';
+const BUILD = '20261127-fix1';
 /* 배경색: 기본 #EFEDEA. 주소 뒤에 ?bg=FFFFFF 처럼 붙이면 바뀌어요 */
 (() => { const q = (new URLSearchParams(location.search).get('bg') || '').replace('#', '');
   if (!/^[0-9a-f]{6}$/i.test(q)) return; const n = parseInt(q, 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255, st = document.documentElement.style;
