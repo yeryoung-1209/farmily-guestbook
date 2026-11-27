@@ -1,0 +1,18 @@
+-- Farmily 방명록 서버 백업용 테이블
+-- Supabase 대시보드 > SQL Editor 에 붙여넣고 Run 하세요.
+
+create table if not exists public.guestbook (
+  id         text primary key,
+  fruit      text not null,
+  created    bigint not null,          -- 기기에서 작성한 시각(ms)
+  img        text not null,            -- 과일 이미지(data URL)
+  inserted_at timestamptz not null default now()
+);
+
+alter table public.guestbook enable row level security;
+
+-- 전시 기기(anon key)는 "추가"와 "읽기"만 가능. 수정·삭제는 불가 → 실수로 지워질 일 없음
+drop policy if exists "guestbook insert" on public.guestbook;
+drop policy if exists "guestbook select" on public.guestbook;
+create policy "guestbook insert" on public.guestbook for insert to anon with check (length(img) < 2000000);
+create policy "guestbook select" on public.guestbook for select to anon using (true);
