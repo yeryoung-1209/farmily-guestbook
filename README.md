@@ -6,7 +6,19 @@
 - `CLOUD` 설정을 채우면 Supabase에 자동 백업 (30초마다 재시도)
 - 기기 데이터가 날아가도 다시 접속하면 서버에서 자동 복원
 
-## 1. Supabase 만들기 (무료, 5분)
+## 주소 옵션
+
+| 주소 | 설명 |
+|---|---|
+| `.../farmily-guestbook/` | 기본 (배경 #EFEDEA) |
+| `.../farmily-guestbook/?bg=FFFFFF` | 배경색 변경 (6자리 색상코드) |
+| `?lite=1` / `?lite=0` | TV 모드 강제 켜기/끄기 (스탠바이미에선 자동) |
+
+화면을 터치하면 자동으로 전체화면이 돼요.
+
+## 1. Supabase (이미 연결됨: farmily-guestbook 프로젝트, 서울 리전)
+
+아래는 새로 만들 때 참고용.
 
 1. https://supabase.com 가입 → **New project** (리전: Northeast Asia (Seoul))
 2. 왼쪽 **SQL Editor** → `supabase.sql` 내용 붙여넣고 **Run**
