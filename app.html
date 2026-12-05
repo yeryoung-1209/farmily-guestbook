@@ -173,9 +173,9 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 /* TV 모드: 스탠바이미(webOS)에서 자동으로 켜져요 (화질은 그대로, 화면 해상도 배율만 1).  주소 뒤에 ?lite=1 / ?lite=0 으로 강제 가능 */
 const LITE = (() => { const q = new URLSearchParams(location.search).get('lite');
   if (q === '1') return true; if (q === '0') return false; return /Web0S|webOS|SmartTV|NetCast/i.test(navigator.userAgent); })();
-const MAX_VISIBLE = 90;
+const MAX_VISIBLE = LITE ? 40 : 90;   // TV(스탠바이미)는 동시에 띄우는 과일 수를 줄여서 가볍게
 /* 자동 업데이트: 새 버전이 올라오면 (그리는 중이 아닐 때) 알아서 새로고침해요 */
-const BUILD = '20261127-fix1';
+const BUILD = '20261205-keep40';
 /* 배경색: 기본 #EFEDEA. 주소 뒤에 ?bg=FFFFFF 처럼 붙이면 바뀌어요 */
 (() => { const q = (new URLSearchParams(location.search).get('bg') || '').replace('#', '');
   if (!/^[0-9a-f]{6}$/i.test(q)) return; const n = parseInt(q, 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255, st = document.documentElement.style;
@@ -250,7 +250,7 @@ async function sendNotify(title, message) {
     return r.ok;
   } catch (e) { return false; }
 }
-function realCount() { return notes.filter(n => !n.demo).length; }
+function realCount() { return notes.filter(n => !n.demo).length + LS.get('fg-gone', 0); }   // 정리된 과일도 누적 개수에 포함
 async function checkMilestones() {
   const sent = LS.get('fg-notified', []), pending = LS.get('fg-pending', []);
   const n = realCount();
@@ -297,7 +297,7 @@ const Cloud = {
         const q = miss.slice(i, i + 15).map(id => '"' + id + '"').join(',');
         const rr = await fetch(this.ep('?select=id,fruit,created,img,ink,face&id=in.(' + encodeURIComponent(q) + ')'), { headers: this.h() });
         if (!rr.ok) break;
-        for (const n of await rr.json()) { if (!/^data:image\//.test(n.img || '')) continue; n.synced = true; notes.push(n); await DB.put(n); added++; }
+        for (const n of await rr.json()) { if (!/^data:image\//.test(n.img || '') || n.created <= LS.get('fg-wiped-at', 0)) continue; n.synced = true; notes.push(n); await DB.put(n); added++; }
       }
       notes.sort((a, b) => a.created - b.created); this.lastOk = Date.now(); this.lastErr = '';
       return added;
@@ -305,7 +305,37 @@ const Cloud = {
   },
   pending() { return notes.filter(n => !n.demo && !n.synced).length; }
 };
-setInterval(() => Cloud.flush(), 30000);
+setInterval(async () => { await Cloud.flush(); if (!drawOpen) await pruneOld(); }, 30000);
+
+/* 최신 과일만 유지: 기기에는 최근 KEEP개만 남기고, 서버에 백업된 오래된 과일은 기기에서만 정리 (서버는 그대로) */
+const KEEP = MAX_VISIBLE;
+async function pruneOld() {
+  const real = notes.filter(n => !n.demo); if (real.length <= KEEP) return 0;
+  const drop = real.slice(0, real.length - KEEP).filter(n => n.synced); if (!drop.length) return 0;
+  const ids = new Set(drop.map(n => n.id));
+  LS.set('fg-wiped-at', Math.max(LS.get('fg-wiped-at', 0), ...drop.map(n => n.created)));
+  LS.set('fg-gone', LS.get('fg-gone', 0) + drop.length);
+  notes = notes.filter(n => !ids.has(n.id));
+  for (const it of items) if (ids.has(it.note.id) && !it.leaving) { it.leaving = true; it.ta = 0; }
+  for (const n of drop) await DB.del(n.id);
+  return drop.length;
+}
+
+/* 1회 자동 정리 (2026-12-05 하루만): 새 버전이 켜지고 3분 뒤 기기 화면만 비워요. 서버 백업은 그대로 */
+(() => {
+  const KEY = 'fg-autowipe-20261205', UNTIL = new Date('2026-12-06T00:00:00+09:00').getTime();
+  if (LS.get(KEY, false) || Date.now() > UNTIL || !Cloud.on) return;
+  const run = async () => {
+    if (drawOpen || $('#admin').classList.contains('show')) return setTimeout(run, 15000);
+    await Cloud.flush();
+    const keep = notes.filter(n => !n.demo && !n.synced);   // 아직 서버에 안 올라간 건 지우지 않음
+    LS.set(KEY, true); LS.set('fg-wiped-at', Date.now());
+    LS.set('fg-gone', LS.get('fg-gone', 0) + notes.filter(n => !n.demo && n.synced).length);
+    await DB.clear(); for (const n of keep) await DB.put(n);
+    location.reload();
+  };
+  setTimeout(run, 3 * 60 * 1000);
+})();
 setInterval(async () => {
   try { const v = (await (await fetch('version.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim();
     if (v && v !== BUILD && !drawOpen && !$('#viewer').classList.contains('show') && !$('#admin').classList.contains('show')) {
@@ -327,7 +357,7 @@ function toast(msg, yDesign = 1560) {
    ===================================================================== */
 const glCanvas = $('#gl');
 const GL_W = 850, GL_H = 1100;
-const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: !LITE, alpha: true, powerPreference: 'high-performance' });
 renderer.setClearColor(0xffffff, 0);
 renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.NoToneMapping;
@@ -1104,8 +1134,10 @@ $('#admin').addEventListener('click', async e => {
   if (a === 'notify') { const ok = await sendNotify('파밀리 방명록 알림 테스트', `현재 방명록 ${realCount()}개. 이 알림이 보이면 연결 성공이에요.`); toast(ok ? '알림을 보냈어요' : '알림 전송 실패 (인터넷 연결 확인)'); }
   if (a === 'wipe') {
     if (!wipeArmed) { wipeArmed = true; e.target.textContent = '정말 지울까요? 한 번 더 누르면 전부 삭제돼요';
-      clearTimeout(wipeT); wipeT = setTimeout(() => { wipeArmed = false; $('#wipeBtn').textContent = '방명록 전체 삭제'; }, 4000); return; }
-    await DB.clear(); notes = []; LS.set('fg-wiped-at', Date.now()); await rebuildScene(); openAdmin(); toast('화면의 방명록을 모두 지웠어요 (서버 백업은 남아 있어요)');
+      clearTimeout(wipeT); wipeT = setTimeout(() => { wipeArmed = false; $('#wipeBtn').textContent = '방명록 전체 삭제'; }, 10000); return; }
+    clearTimeout(wipeT); wipeArmed = false; e.target.textContent = '지우는 중… 잠시만요'; e.target.disabled = true;
+    LS.set('fg-wiped-at', Date.now()); LS.set('fg-gone', LS.get('fg-gone', 0) + notes.filter(n => !n.demo).length); notes = []; items.forEach(drop3D); items.length = 0; await DB.clear();
+    toast('화면의 방명록을 모두 지웠어요 (서버 백업은 남아 있어요)'); setTimeout(() => location.reload(), 1200);
   }
 });
 $('#importFile').addEventListener('change', async e => {
@@ -1149,7 +1181,7 @@ window.addEventListener('resize', resize);
   if (await DB.open()) notes = ((await DB.all()) || []).sort((a, b) => a.created - b.created);
   await rebuildScene();
   requestAnimationFrame(frame);
-  if (Cloud.on) { const got = await Cloud.restore(); if (got) { await rebuildScene(); toast(`서버에서 ${got}개를 복원했어요`); } Cloud.flush(); }
+  if (Cloud.on) { const got = await Cloud.restore(); if (got) { await rebuildScene(); toast(`서버에서 ${got}개를 복원했어요`); } await Cloud.flush(); if (await pruneOld()) await rebuildScene(); }
 })();
 window.__fg = { sim: async n => { const by = k => notes.filter(x => x.demo && x.fruit === k), groups = ['pear', 'peach', 'lemon'].map(by).filter(g => g.length), pool = []; for (let i = 0; groups.some(g => i < g.length); i++) groups.forEach(g => g[i] && pool.push(g[i])); if (!pool.length) return 0; notes = Array.from({ length: n }, (_, i) => Object.assign({}, pool[i % pool.length], { id: 'sim' + i, created: Date.now() - (n - i) * 1000 })); await rebuildScene(); return items.length; }, notes: () => notes, items: () => items, ops: () => ops, open: openDraw, setYaw: a => { spinLeft = 0; angVel = { x: 0, y: 0 }; fruitGroup.quaternion.setFromAxisAngle(axY, a); }, q: () => fruitGroup.quaternion.toArray() };
 })();
